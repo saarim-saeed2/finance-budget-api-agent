@@ -1,5 +1,6 @@
 import { DeltaType } from "@tremor/react"
-import { categories } from "../constants/categories"
+import { categories, categoryKey } from "../constants/categories"
+import { Budget } from "../types/budget"
 import { Transaction } from "../types/transaction"
 
 export const calcExpenseStats = (expenses: Transaction[]) => {
@@ -153,4 +154,68 @@ export function calculateTotalExpensesWithPercentageChange(expenses: Transaction
     }
 
     return totalExpensesByCategory;
+}
+
+export interface BudgetVsActualCategoryData {
+    budget: number;
+    spent: number;
+    transactionsCount: number;
+    budgetPercent: number;
+    currency: string;
+}
+
+// Budgets carry their own date range, which rarely lines up with a weekly/fortnightly/monthly
+// dashboard period, so each overlapping budget's per-category limit is prorated by how much of
+// its own duration falls inside the requested period, then summed across overlapping budgets.
+export function calculateBudgetVsActualByCategory(
+    budgets: Budget[],
+    periodStart: string,
+    periodEnd: string,
+    expensesByCategory: Record<string, { amount: number, transactionsCount: number, currency: string }>,
+    fallbackCurrency: string,
+): Record<categoryKey, BudgetVsActualCategoryData> {
+    const periodStartMs = new Date(periodStart).getTime();
+    const periodEndMs = new Date(periodEnd).getTime();
+
+    const budgetByCategory: Record<string, number> = {};
+    let currency = fallbackCurrency;
+
+    for (const budget of budgets) {
+        const budgetStartMs = new Date(budget.startingDate).getTime();
+        const budgetEndMs = new Date(budget.endDate).getTime();
+        const budgetDurationMs = budgetEndMs - budgetStartMs;
+        if (!budgetDurationMs || budgetDurationMs <= 0) continue;
+
+        const overlapStartMs = Math.max(budgetStartMs, periodStartMs);
+        const overlapEndMs = Math.min(budgetEndMs, periodEndMs);
+        const overlapMs = overlapEndMs - overlapStartMs;
+        if (overlapMs <= 0) continue;
+
+        const fraction = overlapMs / budgetDurationMs;
+        if (budget.currency) currency = budget.currency;
+
+        categories.forEach(({ key }) => {
+            const categoryAmount = (budget as unknown as Record<string, number | undefined>)[key] || 0;
+            if (!categoryAmount) return;
+            budgetByCategory[key] = (budgetByCategory[key] || 0) + categoryAmount * fraction;
+        });
+    }
+
+    const result: Record<string, BudgetVsActualCategoryData> = {};
+
+    categories.forEach(({ key }) => {
+        const budgetAmount = budgetByCategory[key] || 0;
+        const spent = expensesByCategory[key]?.amount || 0;
+        const transactionsCount = expensesByCategory[key]?.transactionsCount || 0;
+        if (!budgetAmount && !spent) return;
+        result[key] = {
+            budget: budgetAmount,
+            spent,
+            transactionsCount,
+            budgetPercent: budgetAmount === 0 ? 0 : (spent / budgetAmount) * 100,
+            currency: expensesByCategory[key]?.currency || currency,
+        };
+    });
+
+    return result as Record<categoryKey, BudgetVsActualCategoryData>;
 }
