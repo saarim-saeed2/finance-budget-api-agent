@@ -4,9 +4,9 @@ import {
 import { ENVS } from 'expensasaurus/shared/constants/constants';
 import { getAllLists } from 'expensasaurus/shared/services/query';
 import { useAuthStore } from 'expensasaurus/shared/stores/useAuthStore';
-import { useGlobalStore } from 'expensasaurus/shared/stores/useGlobalStore';
+import { Budget } from 'expensasaurus/shared/types/budget';
 import { DashboardStat, Transaction } from 'expensasaurus/shared/types/transaction';
-import { calcExpenseStats, calculateTotalExpensesByCategory, calculateTotalExpensesWithPercentageChange, calculateTransactionChange } from 'expensasaurus/shared/utils/calculation';
+import { calcExpenseStats, calcTotalExpByCategoryBuget, calculateBudgetVsActualByCategory, calculateTotalExpensesByCategory, calculateTotalExpensesWithPercentageChange, calculateTransactionChange } from 'expensasaurus/shared/utils/calculation';
 import { formatCurrency } from 'expensasaurus/shared/utils/currency';
 import { shallow } from 'zustand/shallow';
 
@@ -18,15 +18,13 @@ type useDashboardProps = {
 }
 
 const useDashboard = ({ endOfEarlierMonth, endOfTheMonth, startOfEarlierMonth, startOfTheMonth, }: useDashboardProps) => {
-    const { activeMonth } = useGlobalStore();
-
     const { user, userInfo } = useAuthStore((state) => ({ user: state.user, userInfo: state.userInfo }), shallow) as {
         user: Models.Session;
         userInfo: Models.User<Models.Preferences>;
     };
 
     const { data: thisMonthExpenses, isLoading: isThisMonthExpensesLoading, isFetching } = getAllLists<Transaction>(
-        ["Expenses", "Stats this month", activeMonth, user?.userId],
+        ["Expenses", "Stats this month", startOfTheMonth, endOfTheMonth, user?.userId],
         [
             ENVS.DB_ID,
             ENVS.COLLECTIONS.EXPENSES,
@@ -42,7 +40,7 @@ const useDashboard = ({ endOfEarlierMonth, endOfTheMonth, startOfEarlierMonth, s
     );
 
     const { data: earlierMonthExpenses, isLoading: isEarlierMonthExpensesLoading } = getAllLists<Transaction>(
-        ["Expenses", "Stats earlier month", activeMonth, user?.userId],
+        ["Expenses", "Stats earlier month", startOfEarlierMonth, endOfEarlierMonth, user?.userId],
         [
             ENVS.DB_ID,
             ENVS.COLLECTIONS.EXPENSES,
@@ -56,7 +54,7 @@ const useDashboard = ({ endOfEarlierMonth, endOfTheMonth, startOfEarlierMonth, s
     );
 
     const { data: thisMonthIncomes } = getAllLists<Transaction>(
-        ["Incomes", "Stats this month", activeMonth, user?.userId],
+        ["Incomes", "Stats this month", startOfTheMonth, endOfTheMonth, user?.userId],
         [
             ENVS.DB_ID,
             ENVS.COLLECTIONS.INCOMES,
@@ -70,7 +68,7 @@ const useDashboard = ({ endOfEarlierMonth, endOfTheMonth, startOfEarlierMonth, s
     );
 
     const { data: earlierMonthIncomes } = getAllLists<Transaction>(
-        ["Incomes", "Stats earlier month", activeMonth, user?.userId],
+        ["Incomes", "Stats earlier month", startOfEarlierMonth, endOfEarlierMonth, user?.userId],
         [
             ENVS.DB_ID,
             ENVS.COLLECTIONS.INCOMES,
@@ -78,6 +76,21 @@ const useDashboard = ({ endOfEarlierMonth, endOfTheMonth, startOfEarlierMonth, s
                 Query.equal("userId", user?.userId),
                 Query.lessThanEqual("date", endOfEarlierMonth),
                 Query.greaterThan("date", startOfEarlierMonth)
+            ],
+        ],
+        { enabled: !!user }
+    );
+
+    const { data: overlappingBudgets } = getAllLists<Budget>(
+        ["Budgets", "Overlapping period", startOfTheMonth, endOfTheMonth, user?.userId],
+        [
+            ENVS.DB_ID,
+            ENVS.COLLECTIONS.BUDGETS,
+            [
+                Query.equal("userId", user?.userId),
+                Query.lessThanEqual("startingDate", endOfTheMonth),
+                Query.greaterThanEqual("endDate", startOfTheMonth),
+                Query.limit(25),
             ],
         ],
         { enabled: !!user }
@@ -99,6 +112,18 @@ const useDashboard = ({ endOfEarlierMonth, endOfTheMonth, startOfEarlierMonth, s
 
     const expensesByCategoriesEarlierMonth = calculateTotalExpensesByCategory(earlierMonthExpenses?.documents || []);
     const expensesAndPercentByCategoryThisMonth = calculateTotalExpensesWithPercentageChange(thisMonthExpenses?.documents || [], expensesByCategoriesEarlierMonth)
+
+    const incomesByCategoriesEarlierMonth = calculateTotalExpensesByCategory(earlierMonthIncomes?.documents || []);
+    const incomesAndPercentByCategoryThisMonth = calculateTotalExpensesWithPercentageChange(thisMonthIncomes?.documents || [], incomesByCategoriesEarlierMonth)
+
+    const expensesByCategoryThisMonth = calcTotalExpByCategoryBuget(thisMonthExpenses?.documents || []);
+    const budgetVsActualByCategory = calculateBudgetVsActualByCategory(
+        overlappingBudgets?.documents || [],
+        startOfTheMonth,
+        endOfTheMonth,
+        expensesByCategoryThisMonth,
+        userInfo?.prefs?.currency || "USD"
+    );
 
 
     const statistics: DashboardStat[] = [
@@ -134,6 +159,8 @@ const useDashboard = ({ endOfEarlierMonth, endOfTheMonth, startOfEarlierMonth, s
     return {
         statistics,
         expensesAndPercentByCategoryThisMonth,
+        incomesAndPercentByCategoryThisMonth,
+        budgetVsActualByCategory,
         incomeThisMonth: incomeStatsThisMonth.sum,
         expenseThisMonth: expenseStatsThisMonth.sum,
         isLoading,

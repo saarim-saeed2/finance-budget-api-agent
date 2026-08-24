@@ -23,14 +23,17 @@ import {
 import { ArrowNarrowRightIcon } from "@heroicons/react/solid";
 
 import { ChartPieIcon, ViewListIcon } from "@heroicons/react/outline";
-import { categories } from "expensasaurus/shared/constants/categories";
+import { categories, incomeCategories } from "expensasaurus/shared/constants/categories";
 import { ROUTES } from "expensasaurus/shared/constants/routes";
 import { useAuthStore } from "expensasaurus/shared/stores/useAuthStore";
 import { CategoryData } from "expensasaurus/shared/utils/calculation";
 import { formatCurrency } from "expensasaurus/shared/utils/currency";
+import clsx from "clsx";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { shallow } from "zustand/shallow";
+
+type CategoryDataType = "expense" | "income";
 
 interface StockData {
   name: string;
@@ -58,6 +61,7 @@ const getDeltaBadgeClassName = (deltaType: DeltaType) => {
 
 interface Props {
   expensesAndPercentByCategoryThisMonth: Record<string, CategoryData>;
+  incomesAndPercentByCategoryThisMonth?: Record<string, CategoryData>;
   incomeThisMonth: number;
   expenseThisMonth: number;
 }
@@ -65,26 +69,36 @@ interface Props {
 const CategoriesPieChart = (props: Props) => {
   const {
     expensesAndPercentByCategoryThisMonth,
+    incomesAndPercentByCategoryThisMonth,
     incomeThisMonth,
     expenseThisMonth,
   } = props;
+  const [dataType, setDataType] = useState<CategoryDataType>("expense");
   const [categoryExpense, setCategoryExpense] = useState<StockData[] | []>([]);
 
   const { userInfo } = useAuthStore((store) => ({ userInfo: store.userInfo }), shallow)
 
   const valueFormatter = (number: number) => formatCurrency(userInfo?.prefs.currency, number);
 
+  const activeCategoryData =
+    dataType === "expense"
+      ? expensesAndPercentByCategoryThisMonth
+      : incomesAndPercentByCategoryThisMonth;
+  const categoryNameByKey: Record<string, string> = Object.fromEntries(
+    (dataType === "expense" ? categories : incomeCategories).map((c) => [c.key, c.category])
+  );
+
   useEffect(() => {
     const stats: StockData[] = [];
 
-    if (expensesAndPercentByCategoryThisMonth) {
-      Object.entries(expensesAndPercentByCategoryThisMonth).forEach(
+    if (activeCategoryData) {
+      Object.entries(activeCategoryData).forEach(
         ([key, value]) => {
           const percent = value.percentageChange;
           stats.push({
             absValuePrev: value.absolutePrevValue,
             absValueCurr: value.absoluteCurrValue,
-            name: categories.find((category) => category.key === key)?.category || "",
+            name: categoryNameByKey[key] || "",
             value: value.totalExpenses,
             performance: value.percentageChange,
             deltaType:
@@ -100,7 +114,8 @@ const CategoriesPieChart = (props: Props) => {
       );
     }
     setCategoryExpense(stats);
-  }, [expensesAndPercentByCategoryThisMonth]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCategoryData, dataType]);
 
 
   return (
@@ -115,6 +130,34 @@ const CategoriesPieChart = (props: Props) => {
           </TabList>
 
         </Flex>
+
+        <div className="mt-4 inline-flex rounded-full border border-slate-200 p-0.5 dark:border-white/10">
+          <button
+            type="button"
+            onClick={() => setDataType("expense")}
+            className={clsx(
+              "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+              dataType === "expense"
+                ? "bg-blue-600 text-white"
+                : "text-slate-600 dark:text-slate-300"
+            )}
+          >
+            Expenses
+          </button>
+          <button
+            type="button"
+            onClick={() => setDataType("income")}
+            className={clsx(
+              "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+              dataType === "income"
+                ? "bg-blue-600 text-white"
+                : "text-slate-600 dark:text-slate-300"
+            )}
+          >
+            Income
+          </button>
+        </div>
+
         <Text className="mt-8">Savings</Text>
         <Metric>{formatCurrency(userInfo?.prefs?.currency, incomeThisMonth - expenseThisMonth)}</Metric>
         <Divider />
@@ -137,7 +180,7 @@ const CategoriesPieChart = (props: Props) => {
               <Text className="truncate">
                 <Bold className="text-slate-700 dark:text-slate-200">Category</Bold>
               </Text>
-              <Text className="text-slate-700 dark:text-slate-200">Increase from last month</Text>
+              <Text className="text-slate-700 dark:text-slate-200">vs previous period</Text>
             </Flex>
             <List className="mt-4">
               {categoryExpense.map((category) => {
